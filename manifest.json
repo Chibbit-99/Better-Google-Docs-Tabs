@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Better Google Docs Tabs",
+  "version": "0.1.0",
+  "description": "Search document tabs and subtabs by name from the Google Docs sidebar.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://docs.google.com/document/d/*",
+        "https://docs.google.com/document/u/*/d/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ]
+}

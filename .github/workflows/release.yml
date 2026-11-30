@@ -1,0 +1,77 @@
+name: Publish extension release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Chrome extension version (e.g. 1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extension-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Package extension
+        id: package
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          node --check content.js
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          version = os.environ["RELEASE_VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){0,3}", version):
+              raise SystemExit("Enter one to four version numbers, separated by dots, without leading zeros.")
+          parts = [int(part) for part in version.split(".")]
+          if not any(parts) or max(parts) > 65535:
+              raise SystemExit("Each version number must be 0 to 65535, and at least one must be greater than zero.")
+
+          tag = f"v{version}"
+          asset = f"better-google-docs-tabs-{tag}.zip"
+          manifest = json.loads(Path("manifest.json").read_text(encoding="utf-8"))
+          manifest["version"] = version
+
+          with ZipFile(asset, "w", compression=ZIP_DEFLATED) as archive:
+              archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+              for filename in ("content.js", "content.css", "README.md"):
+                  archive.write(filename)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"tag={tag}\nasset={asset}\n")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: |
+          # Resolve an existing tag through authenticated GitHub access.
+          tag_count="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${TAG}" \
+            --jq "[.[] | select(.ref == \"refs/tags/${TAG}\")] | length")"
+          if [[ "$tag_count" != "0" ]]; then
+            echo "::error::Tag ${TAG} already exists. Enter a new version."
+            exit 1
+          fi
+
+          gh release create "$TAG" "$ASSET" \
+            --target "$GITHUB_SHA" \
+            --title "Better Google Docs Tabs ${TAG}" \
+            --notes "Download \`${ASSET}\` and extract it. Open chrome://extensions, enable Developer mode, then choose Load unpacked and select the folder containing manifest.json."
