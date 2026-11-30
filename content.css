@@ -1,4 +1,8 @@
 .bgdt-search {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: Canvas;
   contain: inline-size;
   flex: 0 0 auto;
   min-inline-size: 0;
