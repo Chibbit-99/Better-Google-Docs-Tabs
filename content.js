@@ -156,6 +156,16 @@
     return 0;
   }
 
+  function clipTabsAbove(tree, inset) {
+    const property = "--bgdt-tabs-clip-top";
+    const value = inset > 0 ? `${inset}px` : "";
+    if (tree.style.getPropertyValue(property) !== value) {
+      if (value) tree.style.setProperty(property, value);
+      else tree.style.removeProperty(property);
+    }
+    tree.toggleAttribute("data-bgdt-tabs-clipped", Boolean(value));
+  }
+
   function positionToolbar({ tree, host }) {
     const bounds = tree.getBoundingClientRect();
     const { color, visibility } = getComputedStyle(tree);
@@ -187,17 +197,25 @@
     const hidden = right <= left || bottom <= top || visibility === "hidden" ||
       !tree.getClientRects().length;
     if (host.hidden !== hidden) host.hidden = hidden;
-    if (hidden) return;
+    if (hidden) {
+      clipTabsAbove(tree, 0);
+      return;
+    }
 
     for (const [property, value] of Object.entries({ left, top, width: right - left })) {
       const pixels = `${value}px`;
       if (host.style[property] !== pixels) host.style[property] = pixels;
     }
     if (color && host.style.color !== color) host.style.color = color;
-    const height = `${host.getBoundingClientRect().height}px`;
+    const toolbar = host.getBoundingClientRect();
+    const height = `${toolbar.height}px`;
     if (tree.style.getPropertyValue("--bgdt-toolbar-height") !== height) {
       tree.style.setProperty("--bgdt-toolbar-height", height);
     }
+
+    // Leave the native scroll layout intact while keeping rows out of the toolbar band.
+    const rowsReachToolbar = tree.scrollTop > 0 || top > bounds.top + tree.clientTop;
+    clipTabsAbove(tree, rowsReachToolbar ? toolbar.bottom - bounds.top : 0);
   }
 
   function handleSearchKey(view, event) {
@@ -338,6 +356,7 @@
         current.resize.disconnect();
         current.tree.removeAttribute("data-bgdt-toolbar-space");
         current.tree.style.removeProperty("--bgdt-toolbar-height");
+        clipTabsAbove(current.tree, 0);
         current.host.remove();
       }
       current = tree ? buildSearch(tree) : undefined;

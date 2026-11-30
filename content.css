@@ -14,6 +14,10 @@
   flex: none;
 }
 
+[data-bgdt-tabs-clipped] {
+  clip-path: inset(var(--bgdt-tabs-clip-top) -100vmax -100vmax);
+}
+
 .bgdt-search[hidden] {
   display: none !important;
 }
