@@ -84,8 +84,6 @@
   const tabKey = (tab) => JSON.stringify(tab.path.map(({ index, name }) => [index, name]));
 
   function buildSearch(tree) {
-    // A Docs rerender can clone the tree along with our previous toolbar.
-    tree.querySelector(":scope > .bgdt-search")?.remove();
     const host = document.createElement("div");
     host.className = "bgdt-search";
 
@@ -109,8 +107,7 @@
     status.hidden = true;
 
     host.append(controls, status);
-    // Keep the sidebar's existing layout children in their original positions.
-    tree.prepend(host);
+    tree.before(host);
 
     const view = {
       tree, host, field, collapse, status,

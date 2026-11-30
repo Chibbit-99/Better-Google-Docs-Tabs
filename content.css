@@ -1,7 +1,8 @@
 .bgdt-search {
-  contain: inline-size;
+  box-sizing: border-box;
   flex: 0 0 auto;
-  min-inline-size: 0;
+  min-width: 0;
+  padding: 4px 12px 8px;
   color: inherit;
   font: 13px/1.4 Arial, sans-serif;
 }
@@ -10,7 +11,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 4px 12px 8px;
 }
 
 .bgdt-search input,
@@ -49,7 +49,7 @@
 }
 
 .bgdt-search [role="status"] {
-  padding: 0 12px 8px;
+  margin-top: 6px;
 }
 
 .bgdt-search [hidden],
