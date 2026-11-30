@@ -13,7 +13,6 @@
 
   let current;
   let updateFrame;
-  let toolbarFrame;
 
   function readTabs(tree) {
     const tabs = [];
@@ -84,8 +83,38 @@
 
   const tabKey = (tab) => JSON.stringify(tab.path.map(({ index, name }) => [index, name]));
 
-  function buildSearch(tree) {
+  function findHeader(tree) {
+    const panel = tree.closest(panelSelector);
+    const name = panel.getAttribute("aria-label");
+    const titleSelector = ':is([role="heading"], h1, h2, h3, h4, h5, h6)';
+    const addSelector = ':is(button, [role="button"])[aria-label="Add tab"]';
+
+    for (let section = tree; section && section !== panel; section = section.parentElement) {
+      for (let sibling = section.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        const titles = sibling.matches(titleSelector) ? [sibling] : sibling.querySelectorAll(titleSelector);
+        const title = [...titles].find((element) => element.textContent.trim() === name);
+        if (!title) continue;
+
+        const add = sibling.querySelector(addSelector);
+        if (add) {
+          // Mount next to the title and Add tab control, in their nearest shared container.
+          let container = title.parentElement;
+          while (!container.contains(add)) container = container.parentElement;
+          return { container, before: null };
+        }
+
+        // In the viewer, the title can be present without an Add tab control.
+        return sibling === title
+          ? { container: section.parentElement, before: section }
+          : { container: sibling, before: null };
+      }
+    }
+    return null;
+  }
+
+  function buildSearch(tree, { container, before }) {
     applyFilter(tree, new Set());
+    container.querySelector(":scope > .bgdt-search")?.remove();
     const host = document.createElement("div");
     host.className = "bgdt-search";
 
@@ -109,113 +138,18 @@
     status.hidden = true;
 
     host.append(controls, status);
-    host.hidden = true;
-    document.body.append(host);
-    tree.setAttribute("data-bgdt-toolbar-space", "");
+    if (!before) container.setAttribute("data-bgdt-header-row", "");
+    container.insertBefore(host, before);
 
     const view = {
-      tree, host, field, collapse, status,
+      tree, container, host, field, collapse, status,
       query: "", opened: new Set(), attempted: new Set(), busy: false
     };
     collapse.addEventListener("click", () => {
       field.value = "";
       collapseBranches(view, true);
     });
-    view.resize = new ResizeObserver(scheduleToolbar);
-    view.resize.observe(host);
-    for (let element = tree; element && element !== document.body; element = element.parentElement) {
-      view.resize.observe(element);
-    }
     return view;
-  }
-
-  function scheduleToolbar() {
-    if (toolbarFrame !== undefined) return;
-    toolbarFrame = requestAnimationFrame(() => {
-      toolbarFrame = undefined;
-      if (current) positionToolbar(current);
-    });
-  }
-
-  function findHeaderBottom(tree) {
-    const panel = tree.closest(panelSelector);
-    const panelName = panel?.getAttribute("aria-label");
-    const headingSelector = ':is([role="heading"], h1, h2, h3, h4, h5, h6)';
-    for (let section = tree; section && section !== panel; section = section.parentElement) {
-      for (let sibling = section.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-        const headings = sibling.matches(headingSelector)
-          ? [sibling]
-          : sibling.querySelectorAll(headingSelector);
-        for (const heading of headings) {
-          if (heading.textContent.trim() !== panelName || !heading.getClientRects().length ||
-              getComputedStyle(heading).visibility === "hidden") continue;
-          return Math.max(heading.getBoundingClientRect().bottom, sibling.getBoundingClientRect().bottom);
-        }
-      }
-    }
-    return 0;
-  }
-
-  function clipTabsAbove(tree, inset) {
-    const property = "--bgdt-tabs-clip-top";
-    const value = inset > 0 ? `${inset}px` : "";
-    if (tree.style.getPropertyValue(property) !== value) {
-      if (value) tree.style.setProperty(property, value);
-      else tree.style.removeProperty(property);
-    }
-    tree.toggleAttribute("data-bgdt-tabs-clipped", Boolean(value));
-  }
-
-  function positionToolbar({ tree, host }) {
-    const bounds = tree.getBoundingClientRect();
-    const { color, visibility } = getComputedStyle(tree);
-    let left = Math.max(0, bounds.left + tree.clientLeft);
-    let right = Math.min(document.documentElement.clientWidth, bounds.right);
-    let top = Math.max(0, bounds.top + tree.clientTop);
-    let bottom = Math.min(document.documentElement.clientHeight, bounds.bottom);
-
-    // Follow the visible scrollport even when an intermediate wrapper blocks CSS sticky.
-    for (let parent = tree; parent && parent !== document.body; parent = parent.parentElement) {
-      const { overflowX, overflowY } = getComputedStyle(parent);
-      if (overflowX === "visible" && overflowY === "visible") continue;
-      const rect = parent.getBoundingClientRect();
-      if (overflowX && overflowX !== "visible") {
-        const edge = rect.left + parent.clientLeft;
-        left = Math.max(left, edge);
-        right = Math.min(right, edge + parent.clientWidth);
-      }
-      if (overflowY && overflowY !== "visible") {
-        const edge = rect.top + parent.clientTop;
-        top = Math.max(top, edge);
-        bottom = Math.min(bottom, edge + parent.clientHeight);
-      }
-    }
-
-    // The native header can stay visible inside the same scrollport as the tree.
-    top = Math.max(top, findHeaderBottom(tree));
-
-    const hidden = right <= left || bottom <= top || visibility === "hidden" ||
-      !tree.getClientRects().length;
-    if (host.hidden !== hidden) host.hidden = hidden;
-    if (hidden) {
-      clipTabsAbove(tree, 0);
-      return;
-    }
-
-    for (const [property, value] of Object.entries({ left, top, width: right - left })) {
-      const pixels = `${value}px`;
-      if (host.style[property] !== pixels) host.style[property] = pixels;
-    }
-    if (color && host.style.color !== color) host.style.color = color;
-    const toolbar = host.getBoundingClientRect();
-    const height = `${toolbar.height}px`;
-    if (tree.style.getPropertyValue("--bgdt-toolbar-height") !== height) {
-      tree.style.setProperty("--bgdt-toolbar-height", height);
-    }
-
-    // Leave the native scroll layout intact while keeping rows out of the toolbar band.
-    const rowsReachToolbar = tree.scrollTop > 0 || top > bounds.top + tree.clientTop;
-    clipTabsAbove(tree, rowsReachToolbar ? toolbar.bottom - bounds.top : 0);
   }
 
   function handleSearchKey(view, event) {
@@ -350,31 +284,28 @@
     );
     // Docs can briefly hide the existing tree while laying out the editor.
     const tree = visibleTree ?? (candidates.includes(current?.tree) ? current.tree : undefined);
-    if (current?.tree !== tree || (tree && !current.host.isConnected)) {
+    const header = tree ? findHeader(tree) : null;
+    if (current?.tree !== tree || current?.container !== header?.container ||
+        (current && current.host.parentElement !== current.container)) {
       if (current) {
         applyFilter(current.tree, new Set());
-        current.resize.disconnect();
-        current.tree.removeAttribute("data-bgdt-toolbar-space");
-        current.tree.style.removeProperty("--bgdt-toolbar-height");
-        clipTabsAbove(current.tree, 0);
+        current.container.removeAttribute("data-bgdt-header-row");
         current.host.remove();
       }
-      current = tree ? buildSearch(tree) : undefined;
+      current = header ? buildSearch(tree, header) : undefined;
     }
-    // Native sidebar updates only need a render while a search is active.
     if (current?.query) render(current);
-    if (current) positionToolbar(current);
   }
 
   function start() {
-    window.addEventListener("scroll", scheduleToolbar, true);
-    window.addEventListener("resize", scheduleToolbar);
     new MutationObserver((mutations) => {
       if (updateFrame !== undefined) return;
       if (mutations.every(({ target }) => current?.host.contains(target))) return;
       if (current?.tree.isConnected && current.host.isConnected &&
           !mutations.some(({ target }) => current.tree.contains(target) ||
-            (target instanceof Element && target.contains(current.tree)))) return;
+            current.container.contains(target) ||
+            (target instanceof Element &&
+              (target.contains(current.tree) || target.contains(current.container))))) return;
       updateFrame = requestAnimationFrame(update);
     }).observe(document.body, {
       subtree: true,

@@ -1,25 +1,20 @@
+[data-bgdt-header-row] {
+  flex-wrap: wrap !important;
+  flex-shrink: 0;
+  block-size: auto !important;
+  max-block-size: none;
+}
+
 .bgdt-search {
-  position: fixed;
-  z-index: 1000;
+  flex: 0 0 100%;
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  min-inline-size: 0;
+  contain: inline-size;
   background-color: transparent;
   box-sizing: border-box;
   color: inherit;
   font: 13px/1.4 Arial, sans-serif;
-}
-
-[data-bgdt-toolbar-space]::before {
-  content: "";
-  display: block;
-  height: var(--bgdt-toolbar-height, 1px);
-  flex: none;
-}
-
-[data-bgdt-tabs-clipped] {
-  clip-path: inset(var(--bgdt-tabs-clip-top) -100vmax -100vmax);
-}
-
-.bgdt-search[hidden] {
-  display: none !important;
 }
 
 .bgdt-controls {
