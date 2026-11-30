@@ -137,6 +137,25 @@
     });
   }
 
+  function findHeaderBottom(tree) {
+    const panel = tree.closest(panelSelector);
+    const panelName = panel?.getAttribute("aria-label");
+    const headingSelector = ':is([role="heading"], h1, h2, h3, h4, h5, h6)';
+    for (let section = tree; section && section !== panel; section = section.parentElement) {
+      for (let sibling = section.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        const headings = sibling.matches(headingSelector)
+          ? [sibling]
+          : sibling.querySelectorAll(headingSelector);
+        for (const heading of headings) {
+          if (heading.textContent.trim() !== panelName || !heading.getClientRects().length ||
+              getComputedStyle(heading).visibility === "hidden") continue;
+          return Math.max(heading.getBoundingClientRect().bottom, sibling.getBoundingClientRect().bottom);
+        }
+      }
+    }
+    return 0;
+  }
+
   function positionToolbar({ tree, host }) {
     const bounds = tree.getBoundingClientRect();
     const { color, visibility } = getComputedStyle(tree);
@@ -161,6 +180,9 @@
         bottom = Math.min(bottom, edge + parent.clientHeight);
       }
     }
+
+    // The native header can stay visible inside the same scrollport as the tree.
+    top = Math.max(top, findHeaderBottom(tree));
 
     const hidden = right <= left || bottom <= top || visibility === "hidden" ||
       !tree.getClientRects().length;
