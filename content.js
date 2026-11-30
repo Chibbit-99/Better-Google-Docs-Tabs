@@ -86,6 +86,7 @@
   function buildSearch(tree) {
     // A Docs rerender can clone the tree along with our previous toolbar.
     tree.querySelector(":scope > .bgdt-search")?.remove();
+    applyFilter(tree, new Set());
     const host = document.createElement("div");
     host.className = "bgdt-search";
 
@@ -249,8 +250,12 @@
 
   function update() {
     updateFrame = undefined;
-    const tree = [...document.querySelectorAll(panelSelector + " " + treeSelector)]
-      .find((candidate) => candidate.querySelector(rowSelector) && candidate.getClientRects().length);
+    const candidates = [...document.querySelectorAll(panelSelector + " " + treeSelector)];
+    const visibleTree = candidates.find((candidate) =>
+      candidate.querySelector(rowSelector) && candidate.getClientRects().length
+    );
+    // Docs can briefly hide the existing tree while laying out the editor.
+    const tree = visibleTree ?? (candidates.includes(current?.tree) ? current.tree : undefined);
     if (current?.tree !== tree || (tree && !current.host.isConnected)) {
       if (current) {
         applyFilter(current.tree, new Set());
@@ -258,7 +263,8 @@
       }
       current = tree ? buildSearch(tree) : undefined;
     }
-    if (current) render(current);
+    // Native sidebar updates only need a render while a search is active.
+    if (current?.query) render(current);
   }
 
   function start() {
