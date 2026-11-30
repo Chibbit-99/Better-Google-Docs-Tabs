@@ -8,6 +8,9 @@
   const scopeSelector = treeSelector + ", " + groupSelector;
   const toggleSelector = '[role="button"][aria-label="Subtabs"][aria-expanded]';
 
+  const filteredAttribute = "data-bgdt-filtered";
+  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase();
+
   let current;
   let updateFrame;
 
@@ -26,10 +29,21 @@
 
       const name = node.getAttribute("aria-label")?.trim();
       if (!name) continue;
-      const tab = { row: node, name, index: tabs.length, parent: null };
+      const tab = { row: node, name, index: tabs.length, parent: null, unit: node };
       tabs.push(tab);
       if (!byScope.has(scope)) byScope.set(scope, []);
       byScope.get(scope).push(tab);
+    }
+
+    for (const [scope, peers] of byScope) {
+      for (const tab of peers) {
+        // Include siblings such as the tab's outline, while leaving other tabs alone.
+        for (let wrapper = tab.row.parentElement; wrapper !== scope;
+             wrapper = wrapper.parentElement) {
+          if (peers.some((peer) => peer !== tab && wrapper.contains(peer.row))) break;
+          tab.unit = wrapper;
+        }
+      }
     }
 
     for (const [scope, groups] of groupsByScope) {
@@ -59,12 +73,15 @@
     });
   }
 
-  function button(label) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.textContent = label;
-    return element;
+  function subtabsToggle(tab) {
+    const toggles = [...tab.row.querySelectorAll(toggleSelector)].filter((toggle) =>
+      toggle.closest(rowSelector) === tab.row &&
+      toggle.getAttribute("aria-hidden") !== "true"
+    );
+    return toggles.length === 1 ? toggles[0] : null;
   }
+
+  const tabKey = (tab) => JSON.stringify(tab.path.map(({ index, name }) => [index, name]));
 
   function buildSearch(tree) {
     const host = document.createElement("div");
@@ -76,44 +93,48 @@
     field.setAttribute("aria-label", "Search tabs");
     field.autocomplete = "off";
 
+    const collapse = document.createElement("button");
+    collapse.type = "button";
+    collapse.textContent = "Collapse all";
+    collapse.title = "Collapse all document tabs";
+
+    const controls = document.createElement("div");
+    controls.className = "bgdt-controls";
+    controls.append(field, collapse);
+
     const status = document.createElement("div");
     status.setAttribute("role", "status");
     status.hidden = true;
 
-    const results = document.createElement("ul");
-    results.setAttribute("aria-label", "Matching document tabs");
-    results.hidden = true;
-
-    host.append(field, status, results);
+    host.append(controls, status);
     tree.before(host);
 
-    const view = { tree, host, field, status, results, signature: "", opening: false };
+    const view = {
+      tree, host, field, collapse, status,
+      query: "", opened: new Set(), attempted: new Set(), busy: false
+    };
     field.addEventListener("input", () => render(view));
+    collapse.addEventListener("click", () => {
+      field.value = "";
+      collapseBranches(view, true);
+    });
     host.addEventListener("keydown", (event) => {
       event.stopPropagation();
-      const buttons = [...results.querySelectorAll("button")];
-      const focused = buttons.indexOf(document.activeElement);
-      switch (event.key) {
-        case "Escape":
-          field.value = "";
-          render(view);
-          field.focus();
-          break;
-        case "ArrowDown":
-          if (!buttons.length) return;
-          event.preventDefault();
-          buttons[Math.min(focused + 1, buttons.length - 1)].focus();
-          break;
-        case "ArrowUp":
-          if (focused < 0) return;
-          event.preventDefault();
-          (buttons[focused - 1] ?? field).focus();
-          break;
-        case "Enter":
-          if (event.target !== field || !buttons.length || event.isComposing) return;
-          event.preventDefault();
-          buttons[0].click();
-          break;
+      if (event.target !== field || event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        field.value = "";
+        render(view);
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "Enter") {
+        const first = readTabs(tree).find((tab) =>
+          view.query && normalize(tab.name).includes(view.query) && tab.row.getClientRects().length
+        );
+        if (!first) return;
+        event.preventDefault();
+        if (event.key === "Enter") first.row.click();
+        else first.row.focus();
       }
     });
     for (const type of ["keyup", "keypress"]) {
@@ -122,100 +143,85 @@
     return view;
   }
 
-  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase();
-  const identity = (tab) => tab.path.map(({ index, name }) => [index, name]);
+  function applyFilter(tree, hidden) {
+    for (const element of tree.querySelectorAll(`[${filteredAttribute}]`)) {
+      if (!hidden.has(element)) element.removeAttribute(filteredAttribute);
+    }
+    for (const element of hidden) element.toggleAttribute(filteredAttribute, true);
+  }
+
+  async function collapseBranches(view, all) {
+    if (view.busy) return;
+    view.busy = true;
+    view.collapse.disabled = true;
+    if (all) render(view);
+    const tabs = readTabs(view.tree);
+    const selectedPath = new Set(
+      (tabs.find((tab) => tab.row.getAttribute("aria-selected") === "true")?.path ?? [])
+        .map(tabKey)
+    );
+    const toCollapse = new Set(tabs.filter((tab) => {
+      const key = tabKey(tab);
+      return all || (view.opened.has(key) && !selectedPath.has(key));
+    }).map(tabKey));
+    view.opened.clear();
+
+    try {
+      // Work from the leaves up so a parent cannot hide a child toggle mid-collapse.
+      while (current === view && view.tree.isConnected && toCollapse.size) {
+        const target = readTabs(view.tree).reverse().find((tab) =>
+          toCollapse.has(tabKey(tab)) &&
+          subtabsToggle(tab)?.getAttribute("aria-expanded") === "true"
+        );
+        if (!target) break;
+        toCollapse.delete(tabKey(target));
+        subtabsToggle(target).click();
+        await new Promise(requestAnimationFrame);
+      }
+    } finally {
+      view.busy = false;
+      view.collapse.disabled = false;
+      if (current === view) render(view);
+    }
+  }
 
   function render(view) {
-    if (view.opening) return;
     const query = normalize(view.field.value.trim());
-    const matches = query
-      ? readTabs(view.tree).filter((tab) => normalize(tab.name).includes(query))
-      : [];
-    const signature = JSON.stringify([query, matches.map(identity)]);
-    if (signature === view.signature) return;
-    view.signature = signature;
-    view.results.replaceChildren();
-    view.results.hidden = !matches.length;
+    if (query !== view.query) {
+      view.query = query;
+      view.attempted.clear();
+    }
+
+    if (!query) {
+      applyFilter(view.tree, new Set());
+      view.status.hidden = true;
+      if (view.opened.size && !view.busy) collapseBranches(view, false);
+      return;
+    }
+
+    const tabs = readTabs(view.tree);
+    const matches = tabs.filter((tab) => normalize(tab.name).includes(query));
+    const visible = new Set(matches.flatMap((tab) => tab.path));
+    const parents = new Set(matches.flatMap((tab) => tab.path.slice(0, -1)));
+
+    applyFilter(view.tree, new Set(tabs.filter((tab) => !visible.has(tab)).map((tab) => tab.unit)));
     view.status.textContent = matches.length ? "" : "No matching tabs";
-    view.status.hidden = !query || Boolean(matches.length);
+    view.status.hidden = Boolean(matches.length);
+    if (view.busy) return;
 
-    for (const tab of matches) {
-      const item = document.createElement("li");
-      const result = button(tab.name);
-      if (tab.parent) {
-        const path = document.createElement("span");
-        path.textContent = tab.path.slice(0, -1).map(({ name }) => name).join(" › ");
-        result.prepend(path);
-        result.setAttribute("aria-label", tab.path.map(({ name }) => name).join(" › "));
+    // A nested toggle becomes usable after its outer branch has rendered.
+    for (const tab of parents) {
+      const key = tabKey(tab);
+      const toggle = subtabsToggle(tab);
+      if (toggle?.getAttribute("aria-expanded") === "true") {
+        view.attempted.delete(key);
+        continue;
       }
-      result.addEventListener("click", () => openTab(view, identity(tab)));
-      item.append(result);
-      view.results.append(item);
-    }
-  }
-
-  function findTab(view, path) {
-    if (current !== view || !view.tree.isConnected) return null;
-    return readTabs(view.tree).find((tab) =>
-      tab.path.length === path.length &&
-      tab.path.every((part, depth) => part.index === path[depth][0] &&
-        part.name === path[depth][1])
-    );
-  }
-
-  async function waitFor(view, check) {
-    const deadline = performance.now() + 1500;
-    while (current === view && view.tree.isConnected) {
-      const result = check();
-      if (result) return result;
-      if (performance.now() >= deadline) break;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    return null;
-  }
-
-  async function openTab(view, path) {
-    if (view.opening) return;
-    view.opening = true;
-    try {
-      for (let depth = 0; depth + 1 < path.length; depth++) {
-        const tab = findTab(view, path.slice(0, depth + 1));
-        if (!tab) return;
-        const toggles = [...tab.row.querySelectorAll(toggleSelector)].filter((toggle) =>
-          toggle.closest(rowSelector) === tab.row &&
-          toggle.getAttribute("aria-hidden") !== "true" &&
-          toggle.getClientRects().length
-        );
-        if (toggles.length !== 1) return;
-        const [toggle] = toggles;
-        if (toggle.getAttribute("aria-expanded") === "false") toggle.click();
-        const childVisible = await waitFor(view, () =>
-          findTab(view, path.slice(0, depth + 2))?.row.getClientRects().length
-        );
-        if (!childVisible) return;
-      }
-
-      const target = findTab(view, path)?.row;
-      if (!target?.getClientRects().length) return;
-      target.click();
-
-      const selected = await waitFor(view, () => {
-        const row = findTab(view, path)?.row;
-        return row?.getAttribute("aria-selected") === "true" ? row : null;
-      });
-      if (!selected) return;
-      view.field.value = "";
-      selected.focus({ preventScroll: true });
-      selected.scrollIntoView({ block: "nearest" });
-    } finally {
-      view.opening = false;
-      if (current === view && view.tree.isConnected) {
-        render(view);
-        if (view.field.value.trim()) {
-          view.status.textContent = "Couldn’t open this tab. Try again.";
-          view.status.hidden = false;
-        }
-      }
+      if (view.attempted.has(key) || toggle?.getAttribute("aria-expanded") !== "false" ||
+          !toggle.getClientRects().length) continue;
+      view.attempted.add(key);
+      view.opened.add(key);
+      toggle.click();
     }
   }
 
@@ -224,7 +230,10 @@
     const tree = [...document.querySelectorAll(panelSelector + " " + treeSelector)]
       .find((candidate) => candidate.querySelector(rowSelector) && candidate.getClientRects().length);
     if (current?.tree !== tree || (tree && !current.host.isConnected)) {
-      current?.host.remove();
+      if (current) {
+        applyFilter(current.tree, new Set());
+        current.host.remove();
+      }
       current = tree ? buildSearch(tree) : undefined;
     }
     if (current) render(current);

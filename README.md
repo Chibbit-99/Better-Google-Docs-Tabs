@@ -2,9 +2,10 @@
 
 Search document tab names directly in the **Document tabs** panel in Google Docs.
 Open **Tabs & outlines** and type in **Search tabs**. Search includes subtabs
-under collapsed branches. Results show their parent paths so tabs with the same
-name stay easy to distinguish. Selecting a result opens the tab and expands
-only the branches needed to reveal it.
+under collapsed branches. Matching tabs and their ancestors stay visible in the
+original tab tree. Clearing the search restores the tree.
+
+**Collapse all** clears the search and collapses the document tab branches.
 
 The extension works locally from the page’s accessibility markup and supports
 the English Google Docs interface. It has no Google API, OAuth, or backend.
