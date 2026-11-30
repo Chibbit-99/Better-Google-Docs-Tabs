@@ -13,6 +13,7 @@
 
   let current;
   let updateFrame;
+  let toolbarFrame;
 
   function readTabs(tree) {
     const tabs = [];
@@ -84,8 +85,6 @@
   const tabKey = (tab) => JSON.stringify(tab.path.map(({ index, name }) => [index, name]));
 
   function buildSearch(tree) {
-    // A Docs rerender can clone the tree along with our previous toolbar.
-    tree.querySelector(":scope > .bgdt-search")?.remove();
     applyFilter(tree, new Set());
     const host = document.createElement("div");
     host.className = "bgdt-search";
@@ -110,8 +109,9 @@
     status.hidden = true;
 
     host.append(controls, status);
-    // Keep the sidebar's existing layout children in their original positions.
-    tree.prepend(host);
+    host.hidden = true;
+    document.body.append(host);
+    tree.setAttribute("data-bgdt-toolbar-space", "");
 
     const view = {
       tree, host, field, collapse, status,
@@ -121,7 +121,61 @@
       field.value = "";
       collapseBranches(view, true);
     });
+    view.resize = new ResizeObserver(scheduleToolbar);
+    view.resize.observe(host);
+    for (let element = tree; element && element !== document.body; element = element.parentElement) {
+      view.resize.observe(element);
+    }
     return view;
+  }
+
+  function scheduleToolbar() {
+    if (toolbarFrame !== undefined) return;
+    toolbarFrame = requestAnimationFrame(() => {
+      toolbarFrame = undefined;
+      if (current) positionToolbar(current);
+    });
+  }
+
+  function positionToolbar({ tree, host }) {
+    const bounds = tree.getBoundingClientRect();
+    const { color, visibility } = getComputedStyle(tree);
+    let left = Math.max(0, bounds.left + tree.clientLeft);
+    let right = Math.min(document.documentElement.clientWidth, bounds.right);
+    let top = Math.max(0, bounds.top + tree.clientTop);
+    let bottom = Math.min(document.documentElement.clientHeight, bounds.bottom);
+
+    // Follow the visible scrollport even when an intermediate wrapper blocks CSS sticky.
+    for (let parent = tree; parent && parent !== document.body; parent = parent.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      if (overflowX === "visible" && overflowY === "visible") continue;
+      const rect = parent.getBoundingClientRect();
+      if (overflowX && overflowX !== "visible") {
+        const edge = rect.left + parent.clientLeft;
+        left = Math.max(left, edge);
+        right = Math.min(right, edge + parent.clientWidth);
+      }
+      if (overflowY && overflowY !== "visible") {
+        const edge = rect.top + parent.clientTop;
+        top = Math.max(top, edge);
+        bottom = Math.min(bottom, edge + parent.clientHeight);
+      }
+    }
+
+    const hidden = right <= left || bottom <= top || visibility === "hidden" ||
+      !tree.getClientRects().length;
+    if (host.hidden !== hidden) host.hidden = hidden;
+    if (hidden) return;
+
+    for (const [property, value] of Object.entries({ left, top, width: right - left })) {
+      const pixels = `${value}px`;
+      if (host.style[property] !== pixels) host.style[property] = pixels;
+    }
+    if (color && host.style.color !== color) host.style.color = color;
+    const height = `${host.getBoundingClientRect().height}px`;
+    if (tree.style.getPropertyValue("--bgdt-toolbar-height") !== height) {
+      tree.style.setProperty("--bgdt-toolbar-height", height);
+    }
   }
 
   function handleSearchKey(view, event) {
@@ -259,15 +313,21 @@
     if (current?.tree !== tree || (tree && !current.host.isConnected)) {
       if (current) {
         applyFilter(current.tree, new Set());
+        current.resize.disconnect();
+        current.tree.removeAttribute("data-bgdt-toolbar-space");
+        current.tree.style.removeProperty("--bgdt-toolbar-height");
         current.host.remove();
       }
       current = tree ? buildSearch(tree) : undefined;
     }
     // Native sidebar updates only need a render while a search is active.
     if (current?.query) render(current);
+    if (current) positionToolbar(current);
   }
 
   function start() {
+    window.addEventListener("scroll", scheduleToolbar, true);
+    window.addEventListener("resize", scheduleToolbar);
     new MutationObserver((mutations) => {
       if (updateFrame !== undefined) return;
       if (mutations.every(({ target }) => current?.host.contains(target))) return;

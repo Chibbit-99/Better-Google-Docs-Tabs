@@ -1,13 +1,21 @@
 .bgdt-search {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  background-color: Canvas;
-  contain: inline-size;
-  flex: 0 0 auto;
-  min-inline-size: 0;
+  position: fixed;
+  z-index: 1000;
+  background-color: transparent;
+  box-sizing: border-box;
   color: inherit;
   font: 13px/1.4 Arial, sans-serif;
+}
+
+[data-bgdt-toolbar-space]::before {
+  content: "";
+  display: block;
+  height: var(--bgdt-toolbar-height, 1px);
+  flex: none;
+}
+
+.bgdt-search[hidden] {
+  display: none !important;
 }
 
 .bgdt-controls {
