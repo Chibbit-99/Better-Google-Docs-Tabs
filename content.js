@@ -84,6 +84,8 @@
   const tabKey = (tab) => JSON.stringify(tab.path.map(({ index, name }) => [index, name]));
 
   function buildSearch(tree) {
+    // A Docs rerender can clone the tree along with our previous toolbar.
+    tree.querySelector(":scope > .bgdt-search")?.remove();
     const host = document.createElement("div");
     host.className = "bgdt-search";
 
@@ -107,40 +109,60 @@
     status.hidden = true;
 
     host.append(controls, status);
-    tree.before(host);
+    // Keep the sidebar's existing layout children in their original positions.
+    tree.prepend(host);
 
     const view = {
       tree, host, field, collapse, status,
       query: "", opened: new Set(), attempted: new Set(), busy: false
     };
-    field.addEventListener("input", () => render(view));
     collapse.addEventListener("click", () => {
       field.value = "";
       collapseBranches(view, true);
     });
-    host.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.target !== field || event.isComposing) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        field.value = "";
-        render(view);
-        return;
-      }
-      if (event.key === "ArrowDown" || event.key === "Enter") {
-        const first = readTabs(tree).find((tab) =>
-          view.query && normalize(tab.name).includes(view.query) && tab.row.getClientRects().length
-        );
-        if (!first) return;
-        event.preventDefault();
-        if (event.key === "Enter") first.row.click();
-        else first.row.focus();
-      }
-    });
-    for (const type of ["keyup", "keypress"]) {
-      host.addEventListener(type, (event) => event.stopPropagation());
-    }
     return view;
+  }
+
+  function handleSearchKey(view, event) {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      view.field.value = "";
+      render(view);
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "Enter") return;
+
+    const first = readTabs(view.tree).find((tab) =>
+      view.query && normalize(tab.name).includes(view.query) && tab.row.getClientRects().length
+    );
+    if (!first) return;
+    event.preventDefault();
+    if (event.key === "Enter") first.row.click();
+    else first.row.focus();
+  }
+
+  // Register before Docs' editor listeners. Keep the input's native editing and IME defaults.
+  for (const type of ["keydown", "keypress", "keyup", "beforeinput", "input",
+    "compositionstart", "compositionupdate", "compositionend", "copy", "cut", "paste",
+    "pointerdown", "mousedown", "click"]) {
+    window.addEventListener(type, (event) => {
+      const view = current;
+      if (!view || event.target !== view.field) return;
+      event.stopImmediatePropagation();
+
+      if (type === "pointerdown") view.field.focus({ preventScroll: true });
+      if (type === "keydown") handleSearchKey(view, event);
+      if (type === "input") render(view);
+    }, true);
+  }
+
+  function clickSubtabs(view, toggle) {
+    const searchFocused = document.activeElement === view.field;
+    toggle.click();
+    if (searchFocused && view.field.isConnected && document.activeElement !== view.field) {
+      view.field.focus({ preventScroll: true });
+    }
   }
 
   function applyFilter(tree, hidden) {
@@ -175,7 +197,7 @@
         );
         if (!target) break;
         toCollapse.delete(tabKey(target));
-        subtabsToggle(target).click();
+        clickSubtabs(view, subtabsToggle(target));
         await new Promise(requestAnimationFrame);
       }
     } finally {
@@ -221,7 +243,7 @@
           !toggle.getClientRects().length) continue;
       view.attempted.add(key);
       view.opened.add(key);
-      toggle.click();
+      clickSubtabs(view, toggle);
     }
   }
 
@@ -239,19 +261,24 @@
     if (current) render(current);
   }
 
-  new MutationObserver((mutations) => {
-    if (updateFrame !== undefined) return;
-    if (mutations.every(({ target }) => current?.host.contains(target))) return;
-    if (current?.tree.isConnected && current.host.isConnected &&
-        !mutations.some(({ target }) => current.tree.contains(target) ||
-          (target instanceof Element && target.contains(current.tree)))) return;
-    updateFrame = requestAnimationFrame(update);
-  }).observe(document.body, {
-    subtree: true,
-    childList: true,
-    attributes: true,
-    attributeFilter: ["role", "aria-label", "aria-selected", "aria-expanded", "aria-hidden", "hidden"]
-  });
+  function start() {
+    new MutationObserver((mutations) => {
+      if (updateFrame !== undefined) return;
+      if (mutations.every(({ target }) => current?.host.contains(target))) return;
+      if (current?.tree.isConnected && current.host.isConnected &&
+          !mutations.some(({ target }) => current.tree.contains(target) ||
+            (target instanceof Element && target.contains(current.tree)))) return;
+      updateFrame = requestAnimationFrame(update);
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["role", "aria-label", "aria-selected", "aria-expanded", "aria-hidden", "hidden"]
+    });
 
-  update();
+    update();
+  }
+
+  if (document.body) start();
+  else document.addEventListener("DOMContentLoaded", start, { once: true });
 })();

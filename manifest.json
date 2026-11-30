@@ -10,7 +10,8 @@
         "https://docs.google.com/document/u/*/d/*"
       ],
       "js": ["content.js"],
-      "css": ["content.css"]
+      "css": ["content.css"],
+      "run_at": "document_start"
     }
   ]
 }
