@@ -95,7 +95,10 @@
         const title = [...titles].find((element) => element.textContent.trim() === name);
         if (!title) continue;
 
-        const add = sibling.querySelector(addSelector);
+        const add = [...sibling.querySelectorAll(addSelector)].find((element) =>
+          element.getClientRects().length && getComputedStyle(element).visibility === "visible" &&
+          !element.closest('[aria-hidden="true"]')
+        );
         if (add) {
           // Mount next to the title and Add tab control, in their nearest shared container.
           let container = title.parentElement;
@@ -103,10 +106,11 @@
           return { container, before: null };
         }
 
-        // In the viewer, the title can be present without an Add tab control.
-        return sibling === title
-          ? { container: section.parentElement, before: section }
-          : { container: sibling, before: null };
+        // Keep the viewer toolbar beside the title when the Add tab control is absent.
+        return {
+          container: title.parentElement,
+          before: sibling === title ? section : null
+        };
       }
     }
     return null;
